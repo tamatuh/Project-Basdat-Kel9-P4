@@ -1,0 +1,22 @@
+<?php
+require_once __DIR__.'/_user.php';
+$pdo=db();$error='';$customer=bu_current_customer($pdo);
+if($_SERVER['REQUEST_METHOD']==='POST'){
+ try{bu_check_csrf();$action=$_POST['action']??'identify';
+  if($action==='identify'){$phone=trim((string)($_POST['phone']??''));if($phone===''||mb_strlen($phone)>15||!preg_match('/^[0-9+() .-]{6,15}$/',$phone))throw new RuntimeException('Masukkan nomor telepon yang valid.');$s=$pdo->prepare('SELECT pelanggan_id,nama_pelanggan,no_telp FROM pelanggan WHERE no_telp=:phone');$s->execute(['phone'=>$phone]);$found=$s->fetch();if(!$found)throw new RuntimeException('Nomor telepon belum terdaftar. Buat booking terlebih dahulu atau periksa kembali nomor telepon.');$_SESSION['bu_customer_id']=$found['pelanggan_id'];$_SESSION['bu_customer_phone']=$found['no_telp'];$_SESSION['bu_customer_name']=$found['nama_pelanggan'];bu_flash('Identitas pelanggan berhasil ditemukan.','/user/riwayat.php');}
+  if($action==='logout'){unset($_SESSION['bu_customer_id'],$_SESSION['bu_customer_phone'],$_SESSION['bu_customer_name']);bu_flash('Identitas pelanggan pada sesi ini telah dilepas.','/user/riwayat.php');}
+ }catch(Throwable $ex){$error=$ex->getMessage();}
+}
+$customer=bu_current_customer($pdo);$rows=[];
+if($customer){$s=$pdo->prepare("SELECT b.booking_id,b.waktu_booking,b.status,c.nama_cabang,st.nama_staff AS nama_kapster,COALESCE(SUM(d.subtotal),0) AS total,COALESCE((SELECT SUM(pm.jumlah_bayar) FROM pembayaran pm WHERE pm.booking_id=b.booking_id),0) AS paid FROM booking b JOIN cabang c ON c.cabang_id=b.cabang_id JOIN staff st ON st.staff_id=b.staffkapster_id LEFT JOIN detail_booking d ON d.booking_id=b.booking_id WHERE b.pelanggan_id=:p GROUP BY b.booking_id,c.nama_cabang,st.nama_staff ORDER BY b.waktu_booking DESC");$s->execute(['p'=>$customer['pelanggan_id']]);$rows=$s->fetchAll();}
+bu_layout_start('Riwayat Booking','history');if($error!=='')echo '<div class="bu-alert bu-alert-error">'.e($error).'</div>';
+?>
+<section class="bu-page-heading"><p class="eyebrow">YOUR APPOINTMENTS</p><h1>Riwayat booking</h1><p>Lihat status kunjungan, rincian layanan, dan informasi pembayaran.</p></section>
+<?php if(!$customer): ?>
+<section class="bu-form-panel bu-identity-panel"><h2>Identifikasi pelanggan</h2><p>Masukkan nomor telepon yang digunakan saat membuat booking.</p><form method="post" class="bu-inline-form"><?=bu_hidden()?><input type="hidden" name="action" value="identify"><label class="bu-grow">Nomor telepon<input name="phone" maxlength="15" required placeholder="08xxxxxxxxxx"></label><button class="button button-brass">Lihat riwayat</button></form><p class="bu-small-note">Belum pernah booking? <a href="/user/booking.php">Buat booking baru di sini.</a></p></section>
+<?php else: ?>
+<section class="bu-customer-bar"><div><span class="eyebrow">PELANGGAN</span><h2><?=e($customer['nama_pelanggan'])?></h2><p><?=e($customer['no_telp'])?><?=!empty($customer['email'])?' · '.e($customer['email']):''?></p></div><form method="post"><?=bu_hidden()?><input type="hidden" name="action" value="logout"><button class="button button-outline">Ganti identitas</button></form></section>
+<section class="bu-booking-list"><div class="bu-section-head"><div><p class="eyebrow">BOOKING HISTORY</p><h2>Daftar kunjungan</h2></div><span class="muted"><?=count($rows)?> booking</span></div>
+<?php if(!$rows): ?><p class="empty-state">Belum ada booking untuk nomor telepon ini.</p><?php else: foreach($rows as $r):$total=(float)$r['total'];$paid=(float)$r['paid']; ?><article class="bu-booking-card"><div class="bu-booking-card-main"><div><span class="feature-number"><?=e($r['booking_id'])?></span><h3><?=e($r['nama_cabang'])?></h3><p><?=e($r['nama_kapster'])?> · <?=e(date('d M Y, H:i',strtotime($r['waktu_booking'])))?></p></div><span class="bu-status bu-status-<?=e(bu_status_class($r['status']))?>"><?=e($r['status']??'Tidak diketahui')?></span></div><div class="bu-booking-card-foot"><span>Total layanan <strong><?=e(rupiah($total))?></strong></span><span>Pembayaran <strong><?=e(bu_payment_state($total,$paid))?></strong></span><a class="text-action" href="/user/detail.php?id=<?=e(rawurlencode($r['booking_id']))?>">Lihat rincian →</a></div></article><?php endforeach;endif; ?></section>
+<?php endif; ?>
+<?php bu_layout_end('Riwayat ditampilkan berdasarkan nomor telepon yang tersimpan pada sesi browser. Mode demo ini tidak menggunakan kata sandi atau autentikasi akun.'); ?>
